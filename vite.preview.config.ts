@@ -7,6 +7,6 @@ export default defineConfig({
   build: {
     outDir: '/tmp/avatar-build',
     emptyOutDir: true,
-    rollupOptions: { input: [path.resolve(__dirname, '__preview/avatar.html'), path.resolve(__dirname, '__preview/camera.html'), path.resolve(__dirname, '__preview/mic.html')] },
+    rollupOptions: { input: [path.resolve(__dirname, '__preview/avatar.html'), path.resolve(__dirname, '__preview/camera.html'), path.resolve(__dirname, '__preview/mic.html'), path.resolve(__dirname, '__preview/screens.html')] },
   },
 });

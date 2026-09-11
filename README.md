@@ -12,6 +12,8 @@ report that is shown on screen and optionally emailed to the candidate.
 - **Voice out**: browser `SpeechSynthesis`
 - **Email**: Resend, SendGrid or Mailgun, sent from your own domain
 - **Hosting**: Cloudflare Pages + Pages Functions
+- **UI**: token-driven design system with light and dark themes, and a print
+  stylesheet so the report saves cleanly to PDF
 
 All provider keys stay server-side in the Cloudflare edge runtime. The browser only
 calls same-origin `/api/*` routes, so no credential ships in the bundle.
@@ -114,6 +116,11 @@ npx vite build --config vite.preview.config.ts   # builds them to /tmp/avatar-bu
   stubbed, used to verify camera attachment and mid-stream failure recovery
 - `mic.html` — the recognizer lifecycle against a fake engine that reproduces
   Chrome's auto-end, dropout and `InvalidStateError` behaviour
+- `screens.html?screen=hero|report&theme=light|dark` — the setup and report
+  screens with stubbed data, for reviewing both themes
+
+Every harness page is generated from the real `index.html` head, so they share
+the production design tokens rather than drifting from them.
 
 ## Environment variables
 

@@ -82,19 +82,24 @@ const App: React.FC = () => {
 
   if (backend === 'checking') {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50">
-        <div className="w-8 h-8 border-2 border-slate-200 border-t-indigo-600 rounded-full animate-spin" />
-        <p className="text-sm text-slate-600">Checking service status…</p>
+      <div className="min-h-screen grid place-items-center bg-canvas">
+        <div className="text-center">
+          <div className="relative w-12 h-12 mx-auto">
+            <div className="absolute inset-0 rounded-full border-2 border-line" />
+            <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-brand-500 animate-spin" />
+          </div>
+          <p className="text-sm text-muted mt-4">Checking service status…</p>
+        </div>
       </div>
     );
   }
 
   if (backend !== 'ready') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-6 py-10">
-        <div className="card card-raised max-w-lg w-full p-8">
-          <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center">
-            <svg className="w-5 h-5 text-amber-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+      <div className="min-h-screen grid place-items-center bg-canvas px-6 py-10">
+        <div className="card card-raised card-lit max-w-lg w-full p-7 animate-scale-in">
+          <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300/60 dark:border-amber-500/30 grid place-items-center">
+            <svg className="w-5 h-5 text-amber-700 dark:text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -104,43 +109,48 @@ const App: React.FC = () => {
             </svg>
           </div>
 
-          <h1 className="text-lg font-semibold text-slate-900 mt-4">Service not configured</h1>
-          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-            This platform runs inference through Groq for the live interview and NVIDIA NIM as a fallback, using
-            server-side keys so nothing sensitive reaches the browser. Set at least one of{' '}
-            <code className="font-mono text-xs bg-slate-100 px-1 py-0.5 rounded">GROQ_API_KEY</code> or{' '}
-            <code className="font-mono text-xs bg-slate-100 px-1 py-0.5 rounded">NVIDIA_API_KEY</code> as a secret on
-            your Cloudflare Pages project, or in{' '}
-            <code className="font-mono text-xs bg-slate-100 px-1 py-0.5 rounded">.dev.vars</code> locally.
+          <h1 className="text-lg font-semibold text-ink mt-4">Service not configured</h1>
+          <p className="text-sm text-muted mt-2 leading-relaxed">
+            Inference runs through a server-side provider chain so no credential reaches the browser. Set at least one of
+            these as a secret on your Cloudflare Pages project, or in{' '}
+            <code className="font-mono text-xs bg-ink/5 dark:bg-white/10 px-1 py-0.5 rounded">.dev.vars</code> locally.
           </p>
 
+          <ul className="mt-4 grid grid-cols-2 gap-2">
+            {['GROQ_API_KEY', 'CEREBRAS_API_KEY', 'OPENROUTER_API_KEY', 'NVIDIA_API_KEY'].map((k) => (
+              <li key={k} className="font-mono text-xs text-ink/80 bg-canvas border border-line rounded-lg px-2.5 py-1.5">
+                {k}
+              </li>
+            ))}
+          </ul>
+
           {backendDetail && (
-            <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2">
-              <p className="text-xs text-red-800 font-mono break-words">{backendDetail}</p>
+            <div className="mt-4 rounded-xl border border-red-300/60 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3 py-2">
+              <p className="text-xs text-red-800 dark:text-red-300 font-mono break-words">{backendDetail}</p>
             </div>
           )}
 
-          <button onClick={() => window.location.reload()} className="btn btn-primary w-full mt-6 py-2.5">
+          <button onClick={() => window.location.reload()} className="btn btn-primary btn-lg w-full mt-6">
             Retry
           </button>
 
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-4">
-            <a
-              href="https://console.groq.com/keys"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-indigo-600 hover:underline"
-            >
-              Get a Groq API key
-            </a>
-            <a
-              href="https://build.nvidia.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-indigo-600 hover:underline"
-            >
-              Get an NVIDIA API key
-            </a>
+            {[
+              ['Groq', 'https://console.groq.com/keys'],
+              ['Cerebras', 'https://cloud.cerebras.ai'],
+              ['OpenRouter', 'https://openrouter.ai/keys'],
+              ['NVIDIA', 'https://build.nvidia.com/'],
+            ].map(([name, href]) => (
+              <a
+                key={name}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-brand-600 dark:text-brand-400 hover:underline"
+              >
+                Get a {name} key
+              </a>
+            ))}
           </div>
         </div>
       </div>

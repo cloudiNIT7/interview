@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { InterviewConfig, TranscriptionEntry } from '../types';
 import { SYSTEM_INSTRUCTION, INTERVIEW_DURATION_MS, INTERVIEWER_NAME } from '../constants';
 import Interviewer, { type InterviewerHandle, type InterviewerState } from './Interviewer';
+import ThemeToggle from './ThemeToggle';
 import {
   ChatMessage,
   streamChat,
@@ -41,6 +42,99 @@ DELIVERY FORMAT (SPOKEN INTERVIEW):
 - Keep each turn to 2-4 sentences (roughly 60 words). Ask exactly one question per turn.
 - Never read out labels like "Interviewer:" and never repeat the candidate's answer back to them.
 `;
+
+/** Circular countdown ring. Cheap to animate: one stroke-dashoffset value. */
+const TimerRing: React.FC<{ remainingMs: number; totalMs: number; label: string }> = ({
+  remainingMs,
+  totalMs,
+  label,
+}) => {
+  const R = 20;
+  const C = 2 * Math.PI * R;
+  const fraction = Math.max(0, Math.min(1, remainingMs / totalMs));
+  const low = remainingMs < 180000;
+  return (
+    <div className="relative w-12 h-12 shrink-0" title={`${label} remaining`}>
+      <svg className="w-12 h-12 -rotate-90" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r={R} fill="none" strokeWidth="3.5" className="stroke-ink/10" />
+        <circle
+          cx="24"
+          cy="24"
+          r={R}
+          fill="none"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray={C}
+          strokeDashoffset={C * (1 - fraction)}
+          className={low ? 'stroke-red-500' : 'stroke-brand-500'}
+          style={{ transition: 'stroke-dashoffset 0.9s linear' }}
+        />
+      </svg>
+      <span
+        className={`absolute inset-0 grid place-items-center text-[0.6875rem] font-semibold tabular ${
+          low ? 'text-red-600 dark:text-red-400' : 'text-ink'
+        }`}
+      >
+        {label}
+      </span>
+    </div>
+  );
+};
+
+/**
+ * Live microphone spectrum. Runs its own animation loop and writes bar heights
+ * straight to the DOM, so an input meter never re-renders the interview screen.
+ */
+const MicMeter: React.FC<{ analyser: React.RefObject<AnalyserNode | null>; bars?: number; active: boolean }> = ({
+  analyser,
+  bars = 44,
+  active,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let raf = 0;
+    const data = new Uint8Array(128);
+    const tick = () => {
+      const node = analyser.current;
+      const host = containerRef.current;
+      if (host) {
+        const children = host.children;
+        if (node && active) {
+          node.getByteFrequencyData(data);
+          const usable = Math.min(data.length, 64);
+          const per = Math.max(1, Math.floor(usable / children.length));
+          for (let i = 0; i < children.length; i++) {
+            let sum = 0;
+            for (let j = 0; j < per; j++) sum += data[i * per + j] ?? 0;
+            const v = sum / per / 255;
+            const height = Math.max(8, Math.min(100, v * 260));
+            (children[i] as HTMLElement).style.height = `${height}%`;
+          }
+        } else {
+          for (let i = 0; i < children.length; i++) {
+            (children[i] as HTMLElement).style.height = '8%';
+          }
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [analyser, active]);
+
+  return (
+    <div ref={containerRef} className="flex items-end gap-[2px] h-8 w-full max-w-[19rem]" aria-hidden="true">
+      {Array.from({ length: bars }).map((_, i) => (
+        <span
+          key={i}
+          className={`flex-1 rounded-[2px] transition-colors ${active ? 'bg-emerald-500/85' : 'bg-ink/15'}`}
+          style={{ height: '8%' }}
+        />
+      ))}
+    </div>
+  );
+};
 
 const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort }) => {
   const [isPreflight, setIsPreflight] = useState(true);
@@ -646,15 +740,15 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
   };
 
   const status = isThinking
-    ? { label: 'Interviewer is thinking', dot: 'bg-amber-500' }
+    ? { label: 'Thinking', tone: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-400' }
     : isInterviewerSpeaking
-      ? { label: 'Interviewer is speaking', dot: 'bg-indigo-600' }
+      ? { label: 'Speaking', tone: 'bg-brand-500', text: 'text-brand-700 dark:text-brand-400' }
       : isListening
-        ? { label: 'Listening', dot: 'bg-emerald-600' }
-        : { label: 'Paused', dot: 'bg-slate-300' };
+        ? { label: 'Listening', tone: 'bg-emerald-500', text: 'text-emerald-700 dark:text-emerald-400' }
+        : { label: 'Paused', tone: 'bg-subtle', text: 'text-muted' };
 
-  const elapsedPct = ((INTERVIEW_DURATION_MS - timeLeft) / INTERVIEW_DURATION_MS) * 100;
   const lowTime = timeLeft < 180000;
+  const elapsedPct = ((INTERVIEW_DURATION_MS - timeLeft) / INTERVIEW_DURATION_MS) * 100;
 
   const avatarState: InterviewerState = isInterviewerSpeaking
     ? 'speaking'
@@ -664,88 +758,119 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
         ? 'listening'
         : 'idle';
 
+  const answersGiven = history.filter((h) => h.role === 'user').length;
+  const latestQuestion =
+    currentTranscription.interviewer || [...history].reverse().find((h) => h.role === 'interviewer')?.text || '';
+
+  /**
+   * Which focus areas have come up so far. A keyword match on the transcript is
+   * approximate, but it gives the candidate a useful sense of coverage without
+   * spending a model call on it.
+   */
+  const coverage = useMemo(() => {
+    const transcript = history.map((h) => h.text).join(' ').toLowerCase();
+    return config.subTopics.map((topic) => {
+      const words = topic.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+      const hit = words.length > 0 && words.some((w) => transcript.includes(w));
+      return { topic, covered: hit };
+    });
+  }, [history, config.subTopics]);
+
+  const coveredCount = coverage.filter((c) => c.covered).length;
+
   // ------------------------------------------------------------------ preflight
 
   if (isPreflight || connectionError) {
     return (
-      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center px-6 py-10">
-        <div className="card card-raised max-w-lg w-full p-8">
-          <h1 className="text-lg font-semibold text-slate-900">Before we begin</h1>
-          <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-            This is a {Math.round(INTERVIEW_DURATION_MS / 60000)}-minute spoken interview for the{' '}
-            <span className="font-medium text-slate-900">{config.topic}</span> track at{' '}
-            <span className="font-medium text-slate-900">{config.experienceLevel}</span> level.
-          </p>
-
-          {/* Camera check: lets the candidate confirm framing and that the
-              browser actually granted access before the session starts. */}
-          <div className="mt-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-medium text-slate-700">Camera check</span>
-              <span className={`text-xs ${cameraReady ? 'text-emerald-700' : 'text-slate-500'}`}>
-                {cameraReady ? 'Camera connected' : 'No camera detected'}
-              </span>
-            </div>
-            <div className="relative bg-slate-900 rounded-lg overflow-hidden aspect-video max-w-xs">
-              <video
-                ref={attachVideo}
-                autoPlay
-                muted
-                playsInline
-                className="w-full h-full object-cover scale-x-[-1]"
-              />
-              {!cameraReady && (
-                <div className="absolute inset-0 flex items-center justify-center px-4">
-                  <p className="text-xs text-slate-400 text-center">
-                    Camera unavailable. The interview will still run — only your voice is assessed.
-                  </p>
-                </div>
-              )}
-            </div>
+      <div className="min-h-screen bg-canvas flex flex-col">
+        <header className="border-b border-line bg-surface/85 backdrop-blur-xl">
+          <div className="max-w-3xl mx-auto px-6 h-14 flex items-center justify-between">
+            <span className="text-sm font-semibold text-ink">Interview setup</span>
+            <ThemeToggle />
           </div>
+        </header>
 
-          <ul className="mt-5 space-y-2.5">
-            {[
-              'Use headphones so the interviewer\'s voice is not picked up by your microphone.',
-              'Speak naturally and pause when you have finished your answer.',
-              'Your camera preview stays on your device and is never uploaded.',
-            ].map((item) => (
-              <li key={item} className="flex gap-2.5 text-sm text-slate-700 leading-relaxed">
-                <svg className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-                {item}
-              </li>
-            ))}
-          </ul>
-
-          {!sttSupported && (
-            <div className="mt-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-              <p className="text-sm text-red-900 font-medium">This browser cannot be used for the interview.</p>
-              <p className="text-sm text-red-800 mt-1 leading-relaxed">
-                The interview is spoken, and this browser does not support speech recognition. Please reopen this page
-                in Chrome, Edge, or Safari.
+        <div className="flex-1 grid place-items-center px-6 py-10">
+          <div className="card card-raised card-lit max-w-2xl w-full overflow-hidden animate-scale-in">
+            <div className="p-7 pb-0">
+              <span className="badge badge-brand mb-3">Ready to begin</span>
+              <h1 className="text-xl font-semibold text-ink">Sound and camera check</h1>
+              <p className="text-sm text-muted mt-2 leading-relaxed">
+                A {Math.round(INTERVIEW_DURATION_MS / 60000)}-minute spoken interview on{' '}
+                <span className="font-medium text-ink">{config.topic}</span> at{' '}
+                <span className="font-medium text-ink">{config.experienceLevel}</span> level, difficulty{' '}
+                <span className="font-medium text-ink">{config.difficulty}</span>.
               </p>
             </div>
-          )}
 
-          {connectionError && (
-            <div className="mt-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-              <p className="text-sm text-red-900">{connectionError}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 p-7">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="label mb-0">Camera</span>
+                  <span className={`badge ${cameraReady ? 'badge-good' : ''}`}>
+                    {cameraReady ? 'Connected' : 'Not detected'}
+                  </span>
+                </div>
+                <div className="relative rounded-xl overflow-hidden bg-slate-900 aspect-video ring-1 ring-line">
+                  <video ref={attachVideo} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
+                  {!cameraReady && (
+                    <div className="absolute inset-0 grid place-items-center px-4">
+                      <p className="text-xs text-slate-400 text-center">
+                        Optional. The interview assesses your voice only.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="label mb-0">Microphone</span>
+                  <span className="badge">Required</span>
+                </div>
+                <div className="rounded-xl border border-line bg-canvas p-4">
+                  <MicMeter analyser={analyserRef} active={false} bars={22} />
+                  <p className="hint mt-3">Levels appear here once the interview starts.</p>
+                </div>
+                <ul className="mt-4 space-y-2">
+                  {[
+                    'Use headphones to avoid echo.',
+                    'Pause when you finish an answer.',
+                    'Your camera never leaves the device.',
+                  ].map((t) => (
+                    <li key={t} className="flex gap-2 text-xs text-muted leading-relaxed">
+                      <svg className="w-3.5 h-3.5 text-brand-500 shrink-0 mt-0.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path fillRule="evenodd" d="M16.7 5.3a1 1 0 010 1.4l-7.5 7.5a1 1 0 01-1.4 0L3.3 9.7a1 1 0 011.4-1.4l3.3 3.29 6.8-6.79a1 1 0 011.4 0z" clipRule="evenodd" />
+                      </svg>
+                      {t}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
-          )}
 
-          <div className="flex items-center gap-3 mt-6">
-            <button
-              onClick={() => void beginSession()}
-              disabled={isConnecting || !sttSupported}
-              className="btn btn-primary px-5 py-2.5"
-            >
-              {isConnecting ? 'Connecting…' : 'Begin interview'}
-            </button>
-            <button onClick={onAbort} className="btn btn-quiet">
-              Back
-            </button>
+            {!sttSupported && (
+              <div className="mx-7 mb-5 rounded-xl border border-red-300/60 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-4 py-3">
+                <p className="text-sm font-medium text-red-800 dark:text-red-300">This browser cannot run the interview.</p>
+                <p className="text-sm text-red-700 dark:text-red-400 mt-1 leading-relaxed">
+                  The interview is spoken and this browser has no speech recognition. Please use Chrome, Edge or Safari.
+                </p>
+              </div>
+            )}
+
+            {connectionError && (
+              <div className="mx-7 mb-5 rounded-xl border border-red-300/60 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-4 py-3">
+                <p className="text-sm text-red-800 dark:text-red-300 break-words">{connectionError}</p>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 px-7 py-5 border-t border-line bg-canvas/50">
+              <button onClick={() => void beginSession()} disabled={isConnecting || !sttSupported} className="btn btn-primary btn-lg">
+                {isConnecting ? 'Connecting…' : `Begin interview`}
+              </button>
+              <button onClick={onAbort} className="btn btn-ghost">Back</button>
+              <span className="hint ml-auto hidden sm:block">{INTERVIEWER_NAME} will speak first</span>
+            </div>
           </div>
         </div>
       </div>
@@ -755,98 +880,132 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
   // ------------------------------------------------------------------ live room
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 flex flex-col">
-      {/* Top bar: identity, status, timer */}
-      <header className="bg-white border-b border-slate-200 shrink-0">
-        <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900 truncate">{config.topic}</p>
-            <p className="text-xs text-slate-500 truncate">
-              {config.candidate.fullName} &middot; {config.experienceLevel}
+    <div className="h-screen flex flex-col bg-canvas overflow-hidden">
+      {/* Command bar */}
+      <header className="shrink-0 border-b border-line bg-surface/90 backdrop-blur-xl">
+        <div className="max-w-[100rem] mx-auto px-5 h-16 flex items-center gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold text-ink truncate">{config.topic}</h1>
+              <span className="badge hidden md:inline-flex">{config.difficulty}</span>
+            </div>
+            <p className="text-xs text-muted truncate mt-0.5">
+              {config.candidate.fullName} · {config.experienceLevel}
             </p>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <div className="hidden sm:flex items-center gap-2" aria-live="polite">
-              <span className={`w-2 h-2 rounded-full ${status.dot}`} aria-hidden="true" />
-              <span className="text-xs text-slate-600">{status.label}</span>
-            </div>
-            <div className="text-right">
-              <div className={`text-sm font-semibold tabular ${lowTime ? 'text-red-700' : 'text-slate-900'}`}>
-                {formatTime(timeLeft)}
-              </div>
-              <div className="text-[10px] text-slate-500">remaining</div>
-            </div>
-            <button onClick={() => setShowEndConfirm(true)} className="btn btn-danger text-xs">
-              End
-            </button>
+          <div className={`hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-line bg-canvas ${status.text}`} aria-live="polite">
+            <span className={`pulse-dot ${status.tone}`} />
+            <span className="text-xs font-semibold">{status.label}</span>
           </div>
+
+          <div className="hidden lg:flex items-center gap-5 px-5 border-x border-line h-16">
+            <div className="text-center">
+              <div className="text-sm font-semibold text-ink tabular">{answersGiven}</div>
+              <div className="text-2xs text-subtle uppercase tracking-wider">Answers</div>
+            </div>
+            <div className="text-center">
+              <div className="text-sm font-semibold text-ink tabular">
+                {averageScore || '—'}
+                {averageScore > 0 && <span className="text-subtle font-normal">/100</span>}
+              </div>
+              <div className="text-2xs text-subtle uppercase tracking-wider">Score</div>
+            </div>
+          </div>
+
+          <TimerRing remainingMs={timeLeft} totalMs={INTERVIEW_DURATION_MS} label={formatTime(timeLeft)} />
+
+          <ThemeToggle />
+          <button onClick={() => setShowEndConfirm(true)} className="btn btn-danger btn-sm">
+            End
+          </button>
         </div>
-        <div className="h-0.5 bg-slate-100">
+        <div className="h-0.5 bg-ink/8">
           <div
-            className={`h-full transition-all duration-500 ${lowTime ? 'bg-red-600' : 'bg-indigo-600'}`}
+            className={`h-full transition-all duration-1000 ease-linear ${lowTime ? 'bg-red-500' : 'bg-brand-500'}`}
             style={{ width: `${elapsedPct}%` }}
           />
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6 min-h-0">
-        <div className="lg:col-span-2 flex flex-col gap-6 min-h-0">
-          {/* Interviewer stage: portrait beside the current question. The avatar
-              column is square to match the SVG's 360x360 viewBox so the whole
-              figure is visible without cropping. */}
-          <section className="card overflow-hidden shrink-0">
+      <main className="flex-1 min-h-0 max-w-[100rem] w-full mx-auto px-5 py-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_19rem] gap-5">
+        {/* ------------------------------------------------- conversation column */}
+        <div className="flex flex-col gap-5 min-h-0">
+          {/* Interviewer stage */}
+          <section className="card card-lit overflow-hidden shrink-0">
             <div className="flex flex-col sm:flex-row">
-              <div className="relative w-full sm:w-64 h-64 shrink-0 bg-gradient-to-b from-slate-50 to-slate-200">
+              <div className="relative w-full sm:w-56 h-56 shrink-0 bg-gradient-to-b from-canvas to-ink/5 dark:from-raised dark:to-black/30">
                 <Interviewer ref={avatarRef} state={avatarState} audioLevel={userAudioLevel} name={INTERVIEWER_NAME} />
               </div>
 
-              <div className="flex-1 p-6 flex flex-col justify-center gap-2 border-t sm:border-t-0 sm:border-l border-slate-200 min-w-0">
-                <span className="text-xs font-medium text-slate-500">
-                  {isThinking ? `${INTERVIEWER_NAME} is considering your answer` : `${INTERVIEWER_NAME} asks`}
-                </span>
-                <p className="text-base text-slate-800 leading-relaxed">
-                  {currentTranscription.interviewer ||
-                    (isThinking
-                      ? '…'
-                      : [...history].reverse().find((h) => h.role === 'interviewer')?.text ||
-                        'The interview will begin shortly.')}
-                </p>
+              <div className="flex-1 p-6 flex flex-col justify-center gap-2.5 border-t sm:border-t-0 sm:border-l border-line min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-2xs uppercase tracking-wider font-semibold text-subtle">
+                    {isThinking ? `${INTERVIEWER_NAME} is considering your answer` : `${INTERVIEWER_NAME} asks`}
+                  </span>
+                  {isInterviewerSpeaking && (
+                    <span className="badge badge-brand">
+                      <span className="pulse-dot bg-brand-500" />
+                      speaking
+                    </span>
+                  )}
+                </div>
+                {isThinking && !latestQuestion ? (
+                  <div className="space-y-2">
+                    <div className="skeleton h-4 w-4/5 rounded" />
+                    <div className="skeleton h-4 w-3/5 rounded" />
+                  </div>
+                ) : (
+                  <p className="text-[1.0625rem] text-ink leading-relaxed">
+                    {latestQuestion || 'The interview will begin shortly.'}
+                  </p>
+                )}
               </div>
             </div>
           </section>
 
-          {/* Conversation */}
-          <section className="card flex flex-col min-h-0 flex-1 overflow-hidden">
-            <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">Conversation</h2>
-              <span className="text-xs text-slate-500">{history.length} turns</span>
+          {/* Transcript */}
+          <section className="card card-lit flex flex-col min-h-0 flex-1 overflow-hidden">
+            <div className="shrink-0 px-5 py-3 border-b border-line flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-ink">Transcript</h2>
+              <span className="text-xs text-subtle tabular">{history.length} turns</span>
             </div>
 
-            <div className="flex-1 overflow-y-auto scrollable px-5 py-4 space-y-4 min-h-[10rem]">
+            <div className="flex-1 overflow-y-auto scrollable px-5 py-4 space-y-4 min-h-[8rem]">
               {history.length === 0 && !currentTranscription.interviewer && (
-                <p className="text-sm text-slate-500 text-center py-8">Waiting for the first question…</p>
+                <div className="h-full grid place-items-center py-8">
+                  <p className="text-sm text-subtle">Waiting for the first question…</p>
+                </div>
               )}
 
-              {history.map((entry, idx) => (
-                <div key={idx} className="flex gap-3">
-                  <span
-                    className={`text-xs font-medium w-24 shrink-0 pt-0.5 ${
-                      entry.role === 'user' ? 'text-indigo-700' : 'text-slate-500'
-                    }`}
-                  >
-                    {entry.role === 'user' ? 'You' : INTERVIEWER_NAME}
-                  </span>
-                  <p className="text-sm text-slate-800 leading-relaxed flex-1">{entry.text}</p>
-                </div>
-              ))}
+              {history.map((entry, idx) => {
+                const mine = entry.role === 'user';
+                return (
+                  <div key={idx} className="flex gap-3 animate-fade-in">
+                    <span
+                      className={`shrink-0 w-7 h-7 rounded-full grid place-items-center text-2xs font-bold ${
+                        mine ? 'bg-brand-600 text-white' : 'bg-ink/8 dark:bg-white/10 text-muted'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {mine ? 'You' : INTERVIEWER_NAME.slice(0, 1)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-2xs uppercase tracking-wider font-semibold text-subtle">
+                        {mine ? 'You' : INTERVIEWER_NAME}
+                      </span>
+                      <p className="text-sm text-ink leading-relaxed mt-0.5">{entry.text}</p>
+                    </div>
+                  </div>
+                );
+              })}
 
               {(currentTranscription.user || currentTranscription.interviewer) && (
-                <div className="flex gap-3">
-                  <span className="text-xs font-medium w-24 shrink-0 pt-0.5 text-slate-400">
-                    {currentTranscription.user ? 'You' : INTERVIEWER_NAME}
+                <div className="flex gap-3 opacity-60">
+                  <span className="shrink-0 w-7 h-7 rounded-full grid place-items-center bg-ink/5 dark:bg-white/5" aria-hidden="true">
+                    <span className="w-1.5 h-1.5 rounded-full bg-subtle animate-pulse" />
                   </span>
-                  <p className="text-sm text-slate-500 leading-relaxed flex-1 italic">
+                  <p className="text-sm text-muted italic leading-relaxed flex-1 pt-1">
                     {currentTranscription.user || currentTranscription.interviewer}
                   </p>
                 </div>
@@ -854,29 +1013,31 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
               <div ref={transcriptionEndRef} />
             </div>
 
-            {/* Turn control. The interview is voice-only: a turn is submitted
-                automatically after a pause, or immediately via this button. */}
-            <div className="border-t border-slate-200 px-5 py-3">
+            {/* Turn control. Voice only: a turn submits after a pause, or now. */}
+            <div className="shrink-0 border-t border-line p-4">
               {showInactivityPrompt && (
-                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mb-3">
-                  Still there? Answer out loud when you are ready.
+                <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 border border-amber-300/60 dark:border-amber-500/30 rounded-lg px-3 py-2 mb-3 animate-fade-in">
+                  Still there? Answer out loud whenever you are ready.
                 </p>
               )}
-              <div className="flex items-center justify-between gap-4">
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {isInterviewerSpeaking
-                    ? 'Listen to the question — your microphone reopens automatically.'
-                    : isThinking
-                      ? 'Preparing the next question…'
-                      : isListening
-                        ? 'Speak your answer. Your turn is submitted after a short pause.'
-                        : 'Microphone is closed.'}
-                </p>
+              <div className="flex items-center gap-4">
+                <div className="flex-1 min-w-0">
+                  <MicMeter analyser={analyserRef} active={isListening} />
+                  <p className="hint mt-1.5 truncate">
+                    {isInterviewerSpeaking
+                      ? 'Listening pauses while the interviewer speaks.'
+                      : isThinking
+                        ? 'Preparing the next question…'
+                        : isListening
+                          ? 'Speak your answer — it submits after a short pause.'
+                          : 'Microphone closed.'}
+                  </p>
+                </div>
                 <button
                   onClick={submitPendingAnswer}
                   disabled={isThinking || isInterviewerSpeaking}
                   className="btn btn-primary shrink-0"
-                  title="Submit what you have said so far without waiting for the pause"
+                  title="Submit what you have said without waiting for the pause"
                 >
                   Done speaking
                 </button>
@@ -885,96 +1046,93 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
           </section>
         </div>
 
-        {/* Side panel */}
-        <aside className="space-y-4 min-w-0">
+        {/* ------------------------------------------------------------- side rail */}
+        <aside className="hidden lg:flex flex-col gap-4 min-h-0 overflow-y-auto scrollable pr-1">
           {/* Candidate camera */}
-          <div className="card overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-900">You</span>
-              <span className="text-[10px] text-slate-500">{cameraReady ? 'Camera on' : 'Camera off'}</span>
+          <div className="card card-lit overflow-hidden shrink-0">
+            <div className="px-4 py-2.5 border-b border-line flex items-center justify-between">
+              <span className="text-xs font-semibold text-ink">You</span>
+              <span className={`badge ${cameraReady ? 'badge-good' : ''}`}>{cameraReady ? 'Camera on' : 'No camera'}</span>
             </div>
             <div className="relative bg-slate-900 aspect-video">
-              <video
-                ref={attachVideo}
-                autoPlay
-                muted
-                playsInline
-                className="w-full h-full object-cover scale-x-[-1]"
-              />
+              <video ref={attachVideo} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
               {!cameraReady && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
+                <div className="absolute inset-0 grid place-items-center gap-1.5">
                   <svg className="w-6 h-6 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2zM3 3l18 18" />
                   </svg>
-                  <span className="text-[10px] text-slate-500">No camera</span>
                 </div>
               )}
-            </div>
-
-            {/* Microphone input level */}
-            <div className="px-4 py-3 border-t border-slate-200">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs text-slate-600">Microphone</span>
-                <span className="text-xs text-slate-400">
-                  {isListening ? 'Open' : isInterviewerSpeaking ? 'Muted while speaking' : 'Closed'}
-                </span>
-              </div>
-              <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
-                <div
-                  className="h-full bg-emerald-500 rounded-full transition-all duration-100"
-                  style={{ width: `${Math.min(100, userAudioLevel * 2)}%` }}
-                />
-              </div>
             </div>
           </div>
 
           {/* Running score */}
-          <div className="card p-4">
+          <div className="card card-lit p-4 shrink-0">
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-600">Running score</span>
-              <span className="text-xs text-slate-400">provisional</span>
+              <span className="text-xs font-semibold text-ink">Running score</span>
+              <span className="text-2xs text-subtle uppercase tracking-wider">provisional</span>
             </div>
-            <div className="flex items-baseline gap-1 mt-1">
-              <span className="text-2xl font-semibold text-slate-900 tabular">{averageScore || '—'}</span>
-              {averageScore > 0 && <span className="text-sm text-slate-400">/100</span>}
+            <div className="flex items-end gap-2 mt-1.5">
+              <span className="text-3xl font-semibold text-ink tabular leading-none">{averageScore || '—'}</span>
+              {averageScore > 0 && <span className="text-sm text-subtle mb-0.5">/100</span>}
             </div>
-            <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-              Updated after each answer. The final report is scored separately.
-            </p>
+            <div className="h-1.5 rounded-full bg-ink/8 dark:bg-white/10 overflow-hidden mt-3">
+              <div
+                className={`h-full rounded-full transition-all duration-700 ease-out-expo ${
+                  averageScore >= 70 ? 'bg-emerald-500' : averageScore >= 45 ? 'bg-amber-500' : 'bg-red-500'
+                }`}
+                style={{ width: `${averageScore}%` }}
+              />
+            </div>
+            <p className="hint mt-2.5 leading-relaxed">Updated after each answer. The final report is scored separately.</p>
           </div>
 
-          {/* Session details */}
-          <div className="card p-4">
-            <h2 className="text-xs font-semibold text-slate-900 mb-3">Session</h2>
-            <dl className="space-y-2 text-xs">
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Voice output</dt>
-                <dd className="text-slate-700">{ttsSupported ? 'Available' : 'Unavailable'}</dd>
+          {/* Focus area coverage */}
+          {coverage.length > 0 && (
+            <div className="card card-lit p-4 shrink-0">
+              <div className="flex items-baseline justify-between mb-3">
+                <span className="text-xs font-semibold text-ink">Coverage</span>
+                <span className="text-2xs text-subtle tabular">
+                  {coveredCount}/{coverage.length}
+                </span>
               </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Voice input</dt>
-                <dd className="text-slate-700">{sttSupported ? 'Available' : 'Unsupported'}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Report sent to</dt>
-                <dd className="text-slate-700 truncate max-w-[9rem]" title={config.candidate.email}>
-                  {config.candidate.email}
-                </dd>
-              </div>
-            </dl>
-
-            {config.subTopics.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-slate-200">
-                <p className="text-xs text-slate-500 mb-2">Focus areas</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {config.subTopics.slice(0, 6).map((t) => (
-                    <span key={t} className="badge text-[11px]">
-                      {t}
+              <ul className="space-y-2">
+                {coverage.map(({ topic, covered }) => (
+                  <li key={topic} className="flex items-start gap-2">
+                    <span
+                      className={`shrink-0 w-3.5 h-3.5 rounded-full grid place-items-center mt-0.5 ${
+                        covered ? 'bg-emerald-500' : 'border border-line bg-canvas'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {covered && (
+                        <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 20 20" fill="currentColor">
+                          <path fillRule="evenodd" d="M16.7 5.3a1 1 0 010 1.4l-7.5 7.5a1 1 0 01-1.4 0L3.3 9.7a1 1 0 011.4-1.4l3.3 3.29 6.8-6.79a1 1 0 011.4 0z" clipRule="evenodd" />
+                        </svg>
+                      )}
                     </span>
-                  ))}
+                    <span className={`text-xs leading-snug ${covered ? 'text-ink' : 'text-muted'}`}>{topic}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Session meta */}
+          <div className="card card-lit p-4 shrink-0">
+            <h2 className="text-xs font-semibold text-ink mb-3">Session</h2>
+            <dl className="space-y-2 text-xs">
+              {[
+                { k: 'Voice output', v: ttsSupported ? 'Available' : 'Unavailable' },
+                { k: 'Voice input', v: sttSupported ? 'Available' : 'Unsupported' },
+                { k: 'Report to', v: config.candidate.email },
+              ].map((row) => (
+                <div key={row.k} className="flex items-baseline justify-between gap-2">
+                  <dt className="text-subtle shrink-0">{row.k}</dt>
+                  <dd className="text-ink truncate" title={row.v}>{row.v}</dd>
                 </div>
-              </div>
-            )}
+              ))}
+            </dl>
           </div>
         </aside>
       </main>
@@ -982,25 +1140,20 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
       {/* End confirmation */}
       {showEndConfirm && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center px-6"
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm grid place-items-center px-6 animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-labelledby="end-title"
         >
-          <div className="card card-raised max-w-sm w-full p-6">
-            <h2 id="end-title" className="text-base font-semibold text-slate-900">
-              End the interview early?
-            </h2>
-            <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-              Your answers so far will still be assessed and a report will be generated.
+          <div className="card card-raised card-lit max-w-sm w-full p-6 animate-scale-in">
+            <h2 id="end-title" className="text-base font-semibold text-ink">End the interview early?</h2>
+            <p className="text-sm text-muted mt-2 leading-relaxed">
+              Your {answersGiven} answer{answersGiven === 1 ? '' : 's'} so far will still be assessed and a report will be
+              generated.
             </p>
             <div className="flex gap-2 mt-5">
-              <button onClick={endInterview} className="btn btn-primary flex-1">
-                End and get report
-              </button>
-              <button onClick={() => setShowEndConfirm(false)} className="btn btn-secondary flex-1">
-                Continue
-              </button>
+              <button onClick={endInterview} className="btn btn-primary flex-1">End and get report</button>
+              <button onClick={() => setShowEndConfirm(false)} className="btn btn-secondary flex-1">Continue</button>
             </div>
           </div>
         </div>

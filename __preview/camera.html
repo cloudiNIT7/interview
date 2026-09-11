@@ -1,12 +1,323 @@
 <!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Camera attach test</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="./camera.tsx"></script>
-  </body>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>camera preview</title>
+  <meta name="description" content="Structured technical screening interviews with a written assessment report.">
+  <meta name="color-scheme" content="light dark">
+
+  <!-- Set the theme before first paint so there is no flash of the wrong theme. -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('theme');
+        var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (!saved && prefersDark)) document.documentElement.classList.add('dark');
+      } catch (e) { /* storage blocked; default to light */ }
+    })();
+  </script>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            // Semantic surfaces, driven by CSS variables so both themes share
+            // one set of utility class names.
+            canvas: 'rgb(var(--canvas) / <alpha-value>)',
+            surface: 'rgb(var(--surface) / <alpha-value>)',
+            raised: 'rgb(var(--raised) / <alpha-value>)',
+            line: 'rgb(var(--line) / <alpha-value>)',
+            ink: 'rgb(var(--ink) / <alpha-value>)',
+            muted: 'rgb(var(--muted) / <alpha-value>)',
+            subtle: 'rgb(var(--subtle) / <alpha-value>)',
+            brand: {
+              50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc',
+              400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca',
+              800: '#3730a3', 900: '#312e81',
+            },
+          },
+          fontFamily: {
+            sans: ['Inter var', 'Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+          },
+          fontSize: {
+            '2xs': ['0.6875rem', { lineHeight: '1rem', letterSpacing: '0.01em' }],
+          },
+          boxShadow: {
+            xs: 'var(--shadow-xs)',
+            sm: 'var(--shadow-sm)',
+            md: 'var(--shadow-md)',
+            lg: 'var(--shadow-lg)',
+          },
+          borderRadius: { '4xl': '1.75rem' },
+          transitionTimingFunction: {
+            'out-expo': 'cubic-bezier(0.16, 1, 0.3, 1)',
+          },
+          keyframes: {
+            'fade-up': { '0%': { opacity: '0', transform: 'translateY(8px)' }, '100%': { opacity: '1', transform: 'none' } },
+            'fade-in': { '0%': { opacity: '0' }, '100%': { opacity: '1' } },
+            'scale-in': { '0%': { opacity: '0', transform: 'scale(0.97)' }, '100%': { opacity: '1', transform: 'none' } },
+            shimmer: { '100%': { transform: 'translateX(100%)' } },
+          },
+          animation: {
+            'fade-up': 'fade-up 0.4s cubic-bezier(0.16,1,0.3,1) both',
+            'fade-in': 'fade-in 0.3s ease both',
+            'scale-in': 'scale-in 0.25s cubic-bezier(0.16,1,0.3,1) both',
+          },
+        },
+      },
+    };
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+  <style>
+    /*
+      Design tokens. Colours are raw RGB triplets so Tailwind's <alpha-value>
+      syntax works, which keeps one utility vocabulary across both themes.
+    */
+    :root {
+      --canvas: 248 250 252;   /* slate 50  */
+      --surface: 255 255 255;
+      --raised: 255 255 255;
+      --line: 226 232 240;     /* slate 200 */
+      --ink: 15 23 42;         /* slate 900 */
+      --muted: 71 85 105;      /* slate 600 */
+      --subtle: 148 163 184;   /* slate 400 */
+
+      --shadow-xs: 0 1px 2px rgb(15 23 42 / 0.04);
+      --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.04);
+      --shadow-md: 0 2px 4px rgb(15 23 42 / 0.05), 0 8px 20px -8px rgb(15 23 42 / 0.14);
+      --shadow-lg: 0 4px 8px rgb(15 23 42 / 0.06), 0 20px 40px -16px rgb(15 23 42 / 0.20);
+
+      --ring: 99 102 241;      /* brand 500 */
+    }
+
+    .dark {
+      --canvas: 9 11 20;
+      --surface: 18 21 33;
+      --raised: 24 28 42;
+      --line: 41 48 68;
+      --ink: 237 241 249;
+      --muted: 158 170 191;
+      --subtle: 110 122 145;
+
+      --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
+      --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5);
+      --shadow-md: 0 2px 6px rgb(0 0 0 / 0.5), 0 10px 24px -8px rgb(0 0 0 / 0.6);
+      --shadow-lg: 0 4px 12px rgb(0 0 0 / 0.5), 0 24px 48px -16px rgb(0 0 0 / 0.7);
+
+      --ring: 129 140 248;     /* brand 400, brighter on dark */
+    }
+
+    html { -webkit-text-size-adjust: 100%; }
+
+    body {
+      margin: 0;
+      min-height: 100%;
+      background-color: rgb(var(--canvas));
+      color: rgb(var(--ink));
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      font-feature-settings: 'cv02', 'cv03', 'cv04', 'ss01';
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      transition: background-color 200ms ease, color 200ms ease;
+    }
+
+    .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* ---------------------------------------------------------------- cards */
+    .card {
+      background: rgb(var(--surface));
+      border: 1px solid rgb(var(--line));
+      border-radius: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card-raised { background: rgb(var(--raised)); box-shadow: var(--shadow-md); }
+    .card-flush { border-radius: 12px; border: 1px solid rgb(var(--line)); background: rgb(var(--surface)); }
+
+    /* Subtle top highlight, the detail that makes panels feel crafted. */
+    .card-lit { position: relative; overflow: hidden; }
+    .card-lit::before {
+      content: '';
+      position: absolute; inset-inline: 0; top: 0; height: 1px;
+      background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.7), transparent);
+      pointer-events: none;
+    }
+    .dark .card-lit::before { background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.09), transparent); }
+
+    /* -------------------------------------------------------------- buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+      border-radius: 9px; font-weight: 600; font-size: 0.875rem; line-height: 1.25rem;
+      padding: 0.5625rem 0.9375rem; border: 1px solid transparent; cursor: pointer;
+      white-space: nowrap; user-select: none;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease,
+                  box-shadow 140ms ease, transform 90ms ease;
+    }
+    .btn:active:not(:disabled) { transform: translateY(0.5px) scale(0.995); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-sm { padding: 0.375rem 0.6875rem; font-size: 0.8125rem; border-radius: 8px; }
+    .btn-lg { padding: 0.6875rem 1.25rem; font-size: 0.9375rem; border-radius: 10px; }
+
+    .btn-primary {
+      background: linear-gradient(180deg, #6366f1, #4f46e5);
+      color: #fff; box-shadow: var(--shadow-xs), inset 0 1px 0 rgb(255 255 255 / 0.16);
+    }
+    .btn-primary:hover:not(:disabled) { background: linear-gradient(180deg, #5b5ff0, #4338ca); }
+
+    .btn-secondary {
+      background: rgb(var(--surface)); color: rgb(var(--ink));
+      border-color: rgb(var(--line)); box-shadow: var(--shadow-xs);
+    }
+    .btn-secondary:hover:not(:disabled) { background: rgb(var(--canvas)); border-color: rgb(var(--subtle) / 0.5); }
+
+    .btn-ghost { background: transparent; color: rgb(var(--muted)); }
+    .btn-ghost:hover:not(:disabled) { background: rgb(var(--ink) / 0.05); color: rgb(var(--ink)); }
+
+    .btn-danger { background: rgb(var(--surface)); color: #dc2626; border-color: #fecaca; }
+    .btn-danger:hover:not(:disabled) { background: #fef2f2; }
+    .dark .btn-danger { color: #f87171; border-color: rgb(248 113 113 / 0.3); background: rgb(127 29 29 / 0.15); }
+    .dark .btn-danger:hover:not(:disabled) { background: rgb(127 29 29 / 0.3); }
+
+    /* ---------------------------------------------------------------- forms */
+    .field {
+      width: 100%; background: rgb(var(--surface)); color: rgb(var(--ink));
+      border: 1px solid rgb(var(--line)); border-radius: 9px;
+      padding: 0.5625rem 0.75rem; font-size: 0.9375rem;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .field::placeholder { color: rgb(var(--subtle)); }
+    .field:focus {
+      outline: none; border-color: rgb(var(--ring));
+      box-shadow: 0 0 0 3px rgb(var(--ring) / 0.18);
+    }
+    .field-error { border-color: #f87171; }
+    .field-error:focus { border-color: #dc2626; box-shadow: 0 0 0 3px rgb(220 38 38 / 0.15); }
+
+    .label { display: block; font-size: 0.8125rem; font-weight: 600; color: rgb(var(--ink)); margin-bottom: 0.375rem; }
+    .hint { font-size: 0.75rem; color: rgb(var(--muted)); }
+
+    /* Selectable option tile, used for tracks and focus areas. */
+    .option {
+      position: relative; text-align: left; border-radius: 11px; cursor: pointer;
+      background: rgb(var(--surface)); border: 1px solid rgb(var(--line));
+      transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+    }
+    .option:hover { border-color: rgb(var(--subtle) / 0.6); box-shadow: var(--shadow-sm); }
+    .option[data-selected='true'] {
+      border-color: rgb(var(--ring)); background: rgb(var(--ring) / 0.05);
+      box-shadow: 0 0 0 1px rgb(var(--ring)), var(--shadow-sm);
+    }
+
+    /* Segmented control for mutually exclusive short options. */
+    .segmented { display: inline-flex; padding: 3px; gap: 2px; background: rgb(var(--ink) / 0.05); border-radius: 10px; }
+    .dark .segmented { background: rgb(0 0 0 / 0.3); }
+    .segmented > button {
+      flex: 1; border: 0; background: transparent; cursor: pointer; border-radius: 7px;
+      padding: 0.4375rem 0.75rem; font-size: 0.8125rem; font-weight: 600; color: rgb(var(--muted));
+      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    }
+    .segmented > button:hover { color: rgb(var(--ink)); }
+    .segmented > button[aria-checked='true'] {
+      background: rgb(var(--surface)); color: rgb(var(--ink)); box-shadow: var(--shadow-xs);
+    }
+
+    /* --------------------------------------------------------------- badges */
+    .badge {
+      display: inline-flex; align-items: center; gap: 0.3125rem;
+      font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.01em;
+      padding: 0.1875rem 0.4375rem; border-radius: 6px;
+      border: 1px solid rgb(var(--line)); background: rgb(var(--canvas)); color: rgb(var(--muted));
+    }
+    .badge-brand { border-color: rgb(var(--ring) / 0.35); background: rgb(var(--ring) / 0.1); color: rgb(var(--ring)); }
+    .badge-good { border-color: rgb(16 185 129 / 0.35); background: rgb(16 185 129 / 0.1); color: #047857; }
+    .badge-warn { border-color: rgb(245 158 11 / 0.35); background: rgb(245 158 11 / 0.1); color: #b45309; }
+    .badge-bad  { border-color: rgb(239 68 68 / 0.35); background: rgb(239 68 68 / 0.1); color: #b91c1c; }
+    .dark .badge-good { color: #34d399; }
+    .dark .badge-warn { color: #fbbf24; }
+    .dark .badge-bad  { color: #f87171; }
+
+    /* Live status pill with a pulsing dot. */
+    .pulse-dot { position: relative; display: inline-flex; width: 7px; height: 7px; border-radius: 999px; }
+    .pulse-dot::after {
+      content: ''; position: absolute; inset: 0; border-radius: 999px;
+      background: inherit; animation: pulse-ring 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes pulse-ring { 0% { transform: scale(1); opacity: 0.7; } 70%, 100% { transform: scale(2.4); opacity: 0; } }
+
+    /* ------------------------------------------------------------ scrollbar */
+    .scrollable { scrollbar-width: thin; scrollbar-color: rgb(var(--subtle) / 0.5) transparent; }
+    .scrollable::-webkit-scrollbar { width: 10px; height: 10px; }
+    .scrollable::-webkit-scrollbar-track { background: transparent; }
+    .scrollable::-webkit-scrollbar-thumb {
+      background: rgb(var(--subtle) / 0.45); border-radius: 999px;
+      border: 3px solid transparent; background-clip: content-box;
+    }
+    .scrollable::-webkit-scrollbar-thumb:hover { background: rgb(var(--subtle) / 0.75); background-clip: content-box; }
+
+    /* --------------------------------------------------------- a11y helpers */
+    :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+      outline: 2px solid rgb(var(--ring)); outline-offset: 2px; border-radius: 6px;
+    }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+
+    /* Grid backdrop used behind hero sections. */
+    .grid-backdrop {
+      background-image:
+        linear-gradient(to right, rgb(var(--ink) / 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgb(var(--ink) / 0.045) 1px, transparent 1px);
+      background-size: 56px 56px;
+      mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 40%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 40%, transparent 100%);
+    }
+
+    .skeleton { position: relative; overflow: hidden; background: rgb(var(--ink) / 0.06); }
+    .skeleton::after {
+      content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+      background: linear-gradient(90deg, transparent, rgb(var(--surface) / 0.6), transparent);
+      animation: shimmer 1.6s infinite;
+    }
+    @keyframes shimmer { 100% { transform: translateX(100%); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* ---------------------------------------------------------------- print */
+    /* The assessment report is the one thing people will want on paper. */
+    @media print {
+      :root {
+        --canvas: 255 255 255; --surface: 255 255 255; --raised: 255 255 255;
+        --line: 203 213 225; --ink: 15 23 42; --muted: 71 85 105; --subtle: 100 116 139;
+      }
+      html.dark { color-scheme: light; }
+      html.dark, html.dark body { background: #fff !important; color: #0f172a !important; }
+      body { background: #fff !important; }
+      .no-print { display: none !important; }
+      .card, .card-raised { box-shadow: none !important; border: 1px solid #cbd5e1 !important; break-inside: avoid; }
+      .print-break { break-before: page; }
+      main { max-width: none !important; padding: 0 !important; }
+      @page { margin: 14mm; }
+    }
+  </style>
+</head>
+<body class="h-full">
+  <div id="root"></div>
+<script type="module" src="./camera.tsx"></script>
+</body>
 </html>
