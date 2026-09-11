@@ -295,7 +295,10 @@ ${transcriptText}`,
     <div className="min-h-screen bg-canvas">
       <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-xl no-print">
         <div className="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between gap-3">
-          <span className="text-sm font-semibold text-ink">Assessment report</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img src="/logo.png" alt="" width={24} height={24} className="w-6 h-6 rounded-md shrink-0" />
+            <span className="text-sm font-semibold text-ink truncate">Assessment report</span>
+          </div>
           <div className="flex items-center gap-1.5">
             <button onClick={() => window.print()} className="btn btn-ghost btn-sm">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">

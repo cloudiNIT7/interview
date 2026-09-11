@@ -47,8 +47,11 @@ NVIDIA_API_KEY=
 # MAIL_REPLY_TO=talent@yourdomain.com
 # MAIL_BCC=hiring-archive@yourdomain.com
 
-# Branding shown in the email header.
-# MAIL_LOGO_URL=https://i.ibb.co/bMgt1Tgq/cloudinit.png
+# Branding shown in the email header. The logo defaults to this deployment's
+# own /logo.png (see public/logo.png), resolved from the request origin, so the
+# asset is version-controlled with the code rather than hosted externally.
+# Only set MAIL_LOGO_URL to override with an absolute https URL.
+# MAIL_LOGO_URL=
 # MAIL_BRAND=CloudInit
 
 # --- Option A: SMTP submission (used first when set) -----------------------

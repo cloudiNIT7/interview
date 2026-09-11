@@ -109,7 +109,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
     to,
     // Subject is fixed server-side; only the sanitised name and topic vary.
     subject: `Your ${topic} assessment report — ${report.overallScore}/100`,
-    html: renderReportHtml(report, branding(env)),
+    html: renderReportHtml(report, branding(env, request.url)),
     text: renderReportText(report),
   });
 

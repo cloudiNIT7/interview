@@ -14,6 +14,9 @@ report that is shown on screen and optionally emailed to the candidate.
 - **Hosting**: Cloudflare Pages + Pages Functions
 - **UI**: token-driven design system with light and dark themes, and a print
   stylesheet so the report saves cleanly to PDF
+- **Branding**: `public/logo.png` is served by the deployment and reused in the
+  app header, the favicon and the report email, so there is no external image
+  dependency
 
 All provider keys stay server-side in the Cloudflare edge runtime. The browser only
 calls same-origin `/api/*` routes, so no credential ships in the bundle.
@@ -151,7 +154,7 @@ Set `MAIL_FROM` **plus exactly one** provider key.
 | `SENDGRID_API_KEY` | secret | SendGrid (`SG.…`) |
 | `MAILGUN_API_KEY` + `MAILGUN_DOMAIN` | secret + var | Mailgun; add `MAILGUN_HOST` for the EU region |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | secret | SMTP submission, tried before the HTTP providers. Port 587 only |
-| `MAIL_LOGO_URL` | var | Logo in the email header. Defaults to the CloudInit mark |
+| `MAIL_LOGO_URL` | var | Overrides the email header logo. Defaults to this deployment's own `/logo.png` |
 | `MAIL_BRAND` | var | Brand name beside the logo |
 
 **The sending domain must be verified with your provider** (SPF and DKIM DNS

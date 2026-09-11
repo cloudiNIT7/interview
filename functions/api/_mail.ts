@@ -38,13 +38,20 @@ export interface MailEnv {
   MAIL_BCC?: string;
   /** Test-only override of the HTTP provider base URL. */
   MAIL_BASE_URL?: string;
-  /** Logo shown in the email header. Must be a publicly reachable https URL. */
+  /**
+   * Absolute https URL of the logo shown in the email header. Defaults to the
+   * copy served by this deployment, so the asset lives with the code rather
+   * than on a third-party image host.
+   */
   MAIL_LOGO_URL?: string;
   /** Brand name shown beside the logo, and used as the logo's alt text. */
   MAIL_BRAND?: string;
 }
 
-export const DEFAULT_LOGO_URL = 'https://i.ibb.co/bMgt1Tgq/cloudinit.png';
+/** Logo path served from this site's own origin (see `public/logo.png`). */
+export const LOGO_PATH = '/logo.png';
+/** Used when the request origin is not publicly reachable, e.g. local dev. */
+export const FALLBACK_ORIGIN = 'https://ai-interview-esc.pages.dev';
 export const DEFAULT_BRAND = 'CloudInit';
 
 export interface MailBranding {
@@ -52,9 +59,26 @@ export interface MailBranding {
   brand: string;
 }
 
-export function branding(env: MailEnv): MailBranding {
+/**
+ * Resolves the branding for an outgoing email.
+ *
+ * The logo must be fetchable by the recipient's mail client long after sending,
+ * so a localhost origin is never used. An explicit `MAIL_LOGO_URL` always wins.
+ */
+export function branding(env: MailEnv, requestUrl?: string): MailBranding {
+  let origin = FALLBACK_ORIGIN;
+  if (requestUrl) {
+    try {
+      const url = new URL(requestUrl);
+      const reachable = url.protocol === 'https:' && !/^(localhost|127\.|\[::1\])/.test(url.hostname);
+      if (reachable) origin = url.origin;
+    } catch {
+      /* keep the fallback */
+    }
+  }
+
   return {
-    logoUrl: env.MAIL_LOGO_URL || DEFAULT_LOGO_URL,
+    logoUrl: env.MAIL_LOGO_URL || `${origin}${LOGO_PATH}`,
     brand: env.MAIL_BRAND || DEFAULT_BRAND,
   };
 }
@@ -157,7 +181,10 @@ function section(title: string, inner: string): string {
  * Renders the report as table-based HTML. Email clients (notably Outlook) have
  * poor support for flexbox and grid, so tables and inline styles are correct here.
  */
-export function renderReportHtml(r: ReportPayload, brand: MailBranding = { logoUrl: DEFAULT_LOGO_URL, brand: DEFAULT_BRAND }): string {
+export function renderReportHtml(
+  r: ReportPayload,
+  brand: MailBranding = { logoUrl: `${FALLBACK_ORIGIN}${LOGO_PATH}`, brand: DEFAULT_BRAND },
+): string {
   const paragraphs = r.detailedEvaluation
     .split(/\n{2,}/)
     .filter((p) => p.trim())

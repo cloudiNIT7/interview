@@ -121,12 +121,13 @@ const Hero: React.FC<HeroProps> = ({ onStart, emailEnabled }) => {
       <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 grid place-items-center shadow-xs">
-              <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.25} d="M9 12l2 2 4-4" />
-                <circle cx="12" cy="12" r="9" strokeWidth={1.75} />
-              </svg>
-            </div>
+            <img
+              src="/logo.png"
+              alt=""
+              width={28}
+              height={28}
+              className="w-7 h-7 rounded-lg shadow-xs shrink-0"
+            />
             <span className="font-semibold text-ink text-sm truncate">Technical Interview Platform</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
