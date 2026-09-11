@@ -150,16 +150,28 @@ Set `MAIL_FROM` **plus exactly one** provider key.
 | `RESEND_API_KEY` | secret | Resend (`re_…`) |
 | `SENDGRID_API_KEY` | secret | SendGrid (`SG.…`) |
 | `MAILGUN_API_KEY` + `MAILGUN_DOMAIN` | secret + var | Mailgun; add `MAILGUN_HOST` for the EU region |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | secret | SMTP submission, tried before the HTTP providers. Port 587 only |
+| `MAIL_LOGO_URL` | var | Logo in the email header. Defaults to the CloudInit mark |
+| `MAIL_BRAND` | var | Brand name beside the logo |
 
 **The sending domain must be verified with your provider** (SPF and DKIM DNS
 records) or mail will be rejected or land in spam. If your domain's DNS is on
 Cloudflare, add the records the provider gives you as normal DNS entries.
 
-**SMTP credentials will not work.** The Cloudflare Workers runtime cannot open raw
-TCP connections, so SMTP username/password pairs are unusable here. You need a
-provider's HTTP API key. Cloudflare's own Email Routing only *receives* mail, and
-the `send_email` binding can only deliver to addresses you have pre-verified — not
-to arbitrary candidates.
+**SMTP works, on port 587 only.** Cloudflare Workers can open raw TCP sockets via
+`cloudflare:sockets`, so `functions/api/_smtp.ts` implements SMTP submission with
+STARTTLS. Verified from production against Gmail:
+
+```
+smtp.gmail.com:587 -> 220 ESMTP ... gsmtp        (works)
+smtp.gmail.com:25  -> Connections to port 25 are prohibited
+```
+
+For Gmail, use an **App Password** rather than the account password, and set
+`MAIL_FROM` to the same address as `SMTP_USER` — Gmail rewrites a sender it has
+not authenticated. Gmail's free sending limit is roughly 500 messages a day.
+
+If SMTP is not configured, the HTTP API providers below are used instead.
 
 ## Model behaviour worth knowing
 

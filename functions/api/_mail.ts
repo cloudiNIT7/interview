@@ -9,9 +9,16 @@
  * rendered here from structured, HTML-escaped fields, and the sender, subject
  * and BCC are fixed server-side. The caller only chooses the recipient.
  */
+import { bareAddress, sendViaSmtp } from './_smtp';
 
 export interface MailEnv {
-  /** Pick one provider. */
+  /** SMTP submission (preferred when set). Port 587 with STARTTLS. */
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_USER?: string;
+  SMTP_PASS?: string;
+
+  /** HTTP API providers, used when SMTP is not configured. */
   RESEND_API_KEY?: string;
   SENDGRID_API_KEY?: string;
   MAILGUN_API_KEY?: string;
@@ -21,20 +28,42 @@ export interface MailEnv {
   MAILGUN_HOST?: string;
 
   /**
-   * Verified sender on your domain. Either `you@domain.com` or
-   * `Display Name <you@domain.com>`. Required for sending.
+   * Sender address. Either `you@domain.com` or `Display Name <you@domain.com>`.
+   * Required for sending. With SMTP this must match the authenticated account,
+   * or the provider will reject or rewrite it.
    */
   MAIL_FROM?: string;
   MAIL_REPLY_TO?: string;
   /** Optional fixed archive copy, e.g. the hiring team inbox. */
   MAIL_BCC?: string;
-  /** Test-only override of the provider base URL. */
+  /** Test-only override of the HTTP provider base URL. */
   MAIL_BASE_URL?: string;
+  /** Logo shown in the email header. Must be a publicly reachable https URL. */
+  MAIL_LOGO_URL?: string;
+  /** Brand name shown beside the logo, and used as the logo's alt text. */
+  MAIL_BRAND?: string;
 }
 
-export type MailProviderId = 'resend' | 'sendgrid' | 'mailgun';
+export const DEFAULT_LOGO_URL = 'https://i.ibb.co/bMgt1Tgq/cloudinit.png';
+export const DEFAULT_BRAND = 'CloudInit';
+
+export interface MailBranding {
+  logoUrl: string;
+  brand: string;
+}
+
+export function branding(env: MailEnv): MailBranding {
+  return {
+    logoUrl: env.MAIL_LOGO_URL || DEFAULT_LOGO_URL,
+    brand: env.MAIL_BRAND || DEFAULT_BRAND,
+  };
+}
+
+export type MailProviderId = 'smtp' | 'resend' | 'sendgrid' | 'mailgun';
 
 export function detectProvider(env: MailEnv): MailProviderId | null {
+  // SMTP first: it is the transport the operator configured most explicitly.
+  if (env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS) return 'smtp';
   if (env.RESEND_API_KEY) return 'resend';
   if (env.SENDGRID_API_KEY) return 'sendgrid';
   if (env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN) return 'mailgun';
@@ -128,7 +157,7 @@ function section(title: string, inner: string): string {
  * Renders the report as table-based HTML. Email clients (notably Outlook) have
  * poor support for flexbox and grid, so tables and inline styles are correct here.
  */
-export function renderReportHtml(r: ReportPayload): string {
+export function renderReportHtml(r: ReportPayload, brand: MailBranding = { logoUrl: DEFAULT_LOGO_URL, brand: DEFAULT_BRAND }): string {
   const paragraphs = r.detailedEvaluation
     .split(/\n{2,}/)
     .filter((p) => p.trim())
@@ -153,6 +182,22 @@ export function renderReportHtml(r: ReportPayload): string {
 <title>Technical assessment report</title></head>
 <body style="margin:0;padding:24px 12px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;">
+
+  <!-- Brand header. Explicit width/height keeps the layout stable in clients
+       that block remote images by default. -->
+  <tr><td style="padding:20px 24px;border-bottom:1px solid #e2e8f0;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td style="vertical-align:middle;padding-right:10px;">
+        <img src="${escapeHtml(brand.logoUrl)}" alt="${escapeHtml(brand.brand)}" width="36" height="36"
+             style="display:block;width:36px;height:36px;border:0;border-radius:8px;" />
+      </td>
+      <td style="vertical-align:middle;">
+        <span style="font-size:15px;font-weight:700;color:#0f172a;letter-spacing:-0.01em;">${escapeHtml(brand.brand)}</span><br>
+        <span style="font-size:11px;color:#94a3b8;">Technical Interview Platform</span>
+      </td>
+    </tr></table>
+  </td></tr>
+
   <tr><td style="padding:24px 24px 8px;">
     <h1 style="font-size:18px;font-weight:600;color:#0f172a;margin:0 0 4px;">Technical assessment report</h1>
     <p style="font-size:14px;color:#475569;margin:0;">${escapeHtml(r.candidateName)} &middot; ${escapeHtml(r.topic)}</p>
@@ -175,7 +220,7 @@ export function renderReportHtml(r: ReportPayload): string {
 
   <tr><td style="padding:8px 24px 24px;border-top:1px solid #e2e8f0;">
     <p style="font-size:12px;color:#94a3b8;margin:0;line-height:1.6;">
-      This report was generated automatically from your interview transcript and is intended as practice feedback.
+      Generated automatically by ${escapeHtml(brand.brand)} from your interview transcript, as practice feedback.
       You are receiving it because this address was entered at the start of the session.
     </p>
   </td></tr>
@@ -231,6 +276,32 @@ export async function sendMail(
   const bcc = env.MAIL_BCC && isValidEmail(env.MAIL_BCC) ? env.MAIL_BCC : undefined;
   const replyTo = env.MAIL_REPLY_TO && isValidEmail(env.MAIL_REPLY_TO) ? env.MAIL_REPLY_TO : undefined;
 
+  // ------------------------------------------------------------------- SMTP
+  if (provider === 'smtp') {
+    const port = Number(env.SMTP_PORT ?? '587');
+    // Cloudflare blocks outbound port 25 outright; 587 submission is permitted.
+    if (port === 25) {
+      return { ok: false, provider, status: 400, detail: 'Port 25 is blocked by Cloudflare. Use 587.' };
+    }
+    const result = await sendViaSmtp(
+      { host: env.SMTP_HOST!, port, user: env.SMTP_USER!, pass: env.SMTP_PASS! },
+      {
+        fromHeader: from,
+        fromAddress: bareAddress(from),
+        to: options.to,
+        bcc,
+        replyTo,
+        subject: options.subject,
+        text: options.text,
+        html: options.html,
+      },
+    );
+    return result.ok
+      ? { ok: true, provider, status: 250 }
+      : { ok: false, provider, status: 502, detail: result.detail };
+  }
+
+  // ------------------------------------------------------- HTTP API providers
   let url: string;
   let init: RequestInit;
 

@@ -43,11 +43,25 @@ NVIDIA_API_KEY=
 # otherwise mail is rejected or lands in spam.
 # ---------------------------------------------------------------------------
 
-# MAIL_FROM=Interview Reports <reports@yourdomain.com>
+# MAIL_FROM=Interview Reports <you@gmail.com>
 # MAIL_REPLY_TO=talent@yourdomain.com
 # MAIL_BCC=hiring-archive@yourdomain.com
 
-# Pick one provider:
+# Branding shown in the email header.
+# MAIL_LOGO_URL=https://i.ibb.co/bMgt1Tgq/cloudinit.png
+# MAIL_BRAND=CloudInit
+
+# --- Option A: SMTP submission (used first when set) -----------------------
+# Verified working from Cloudflare production against Gmail. Port 587 with
+# STARTTLS only: Cloudflare blocks outbound port 25 outright.
+# For Gmail use an App Password, not the account password, and set MAIL_FROM to
+# the same address as SMTP_USER or Gmail will rewrite the sender.
+# SMTP_HOST=smtp.gmail.com
+# SMTP_PORT=587
+# SMTP_USER=you@gmail.com
+# SMTP_PASS=your16charapppassword
+
+# --- Option B: an HTTP API provider ----------------------------------------
 # RESEND_API_KEY=
 # SENDGRID_API_KEY=
 # MAILGUN_API_KEY=
