@@ -314,6 +314,12 @@
       main { max-width: none !important; padding: 0 !important; }
       @page { margin: 14mm; }
     }
+  
+    /* harness layout: fixed cells so each avatar renders at its real size */
+    .rowwrap { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; }
+    .cell { width: 240px; }
+    .frame { width: 240px; height: 280px; border: 1px solid rgb(var(--line)); border-radius: 10px; overflow: hidden; position: relative; }
+    .cap { font-size: 11px; color: rgb(var(--muted)); padding-top: 4px; text-align: center; }
   </style>
 </head>
 <body class="h-full">
