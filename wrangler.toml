@@ -1,0 +1,32 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "ai-interview"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+# Non-secret defaults. Override per environment in the Cloudflare dashboard.
+[vars]
+# First provider to try. The server automatically falls through the rest of the
+# chain (groq -> cerebras -> openrouter -> nvidia) on any failure, so a rate
+# limit or outage never interrupts an interview.
+DEFAULT_PROVIDER = "groq"
+GROQ_MODEL = "openai/gpt-oss-120b"
+CEREBRAS_MODEL = "gpt-oss-120b"
+OPENROUTER_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
+NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+# Deep reasoning default. Leave "false": the final report opts in per-request,
+# and enabling it globally adds dead air to every spoken turn.
+ENABLE_THINKING = "false"
+
+# Secrets are NEVER stored here. Set them with:
+#   npx wrangler pages secret put GROQ_API_KEY       --project-name ai-interview
+#   npx wrangler pages secret put CEREBRAS_API_KEY   --project-name ai-interview
+#   npx wrangler pages secret put OPENROUTER_API_KEY --project-name ai-interview
+#   npx wrangler pages secret put NVIDIA_API_KEY     --project-name ai-interview
+#   npx wrangler pages secret put RESEND_API_KEY     --project-name ai-interview  # report emails
+#   npx wrangler pages secret put APP_ACCESS_TOKEN   --project-name ai-interview  # optional
+# Repeat with `--env preview` to cover preview deployments.
+# For local development put them in .dev.vars (git-ignored).
+#
+# MAIL_FROM is not secret but is environment-specific. Set it in the dashboard,
+# or uncomment below once your domain is verified with your email provider:
+# MAIL_FROM = "Interview Reports <reports@yourdomain.com>"

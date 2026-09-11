@@ -1,0 +1,60 @@
+# Copy to `.dev.vars` (git-ignored) for local development.
+# Both `npm run dev` and `npx wrangler pages dev` read this file.
+# At least one provider key is required.
+#
+# Requests try providers in this order and fall through on ANY failure
+# (rate limit, expired key, retired model, network fault):
+#   groq -> cerebras -> openrouter -> nvidia
+
+# Groq — primary. Fastest measured (~0.5s per turn).
+# https://console.groq.com/keys  (starts with gsk_)
+GROQ_API_KEY=
+
+# Cerebras — very low latency, but requires billing to be enabled.
+# Without credit it returns HTTP 402 and the chain moves on.
+# https://cloud.cerebras.ai  (starts with csk-)
+CEREBRAS_API_KEY=
+
+# OpenRouter — broad model availability, usable free tier.
+# https://openrouter.ai/keys  (starts with sk-or-v1-)
+OPENROUTER_API_KEY=
+
+# NVIDIA NIM — last resort. Highest and most variable latency (1.9s to 150s).
+# https://build.nvidia.com/  (starts with nvapi-)
+NVIDIA_API_KEY=
+
+# Optional overrides
+# DEFAULT_PROVIDER=groq
+# GROQ_MODEL=openai/gpt-oss-120b
+# CEREBRAS_MODEL=gpt-oss-120b
+# OPENROUTER_MODEL=nvidia/nemotron-3-super-120b-a12b:free
+# NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+
+# Deep reasoning default. Leave "false": on NVIDIA it adds ~20s of dead air per
+# spoken turn. The final report enables it per-request anyway.
+# ENABLE_THINKING=false
+
+# ---------------------------------------------------------------------------
+# Email delivery of the assessment report (optional).
+# Set MAIL_FROM plus ONE provider key. Without these the report is shown on
+# screen only and the UI says so.
+#
+# The sending domain must be verified with your provider (SPF/DKIM records),
+# otherwise mail is rejected or lands in spam.
+# ---------------------------------------------------------------------------
+
+# MAIL_FROM=Interview Reports <reports@yourdomain.com>
+# MAIL_REPLY_TO=talent@yourdomain.com
+# MAIL_BCC=hiring-archive@yourdomain.com
+
+# Pick one provider:
+# RESEND_API_KEY=
+# SENDGRID_API_KEY=
+# MAILGUN_API_KEY=
+# MAILGUN_DOMAIN=mg.yourdomain.com
+# MAILGUN_HOST=api.eu.mailgun.net   # EU region only
+
+# Optional shared secret. When set, /api/* requires an `x-app-token` header,
+# which deters casual abuse of your inference quota. Note that a browser-only
+# SPA cannot keep this secret; use Cloudflare Access for real protection.
+# APP_ACCESS_TOKEN=

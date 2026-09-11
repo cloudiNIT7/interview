@@ -1,0 +1,64 @@
+[
+  {
+    "id": 0,
+    "author": "user",
+    "payload": {
+      "type": "text",
+      "text": "Remove the old java topic and add this \nCONSTRUCTOR & INHERITANCE\n\nLITERALS,CONTROL STATEMENETS AND OPERATORS\n\nEXCEPTION HANDLING",
+      "files": [],
+      "fileUploads": [],
+      "cssBlocks": [],
+      "cMarkNode": {}
+    },
+    "createdTimestamp": {
+      "seconds": 1771496032,
+      "nanos": 326000000
+    }
+  },
+  {
+    "id": 1,
+    "author": "model",
+    "payload": {
+      "type": "thinking",
+      "text": "**Refining Constant Updates**\n\nI'm currently focused on the `INTERVIEW_TRACKS` constant. I've pinpointed the modifications: removing \"Java Backend Architect\" and integrating a new track. The tricky part is deciding if I should add a completely new `id` like `constructor-inheritance`, or simply update the existing track topics. I'm leaning toward the former to maintain clarity.\n\n\n**Revising Track Structure**\n\nI'm now zeroing in on the best way to represent these Java concepts within `INTERVIEW_TRACKS`. It looks like the user wants a new, more granular track focused on core Java principles. Instead of simply swapping out the old Java track, I'm thinking of creating a \"Java Core Foundations\" track. This new track will include sub-topics, specifically those provided by the user, such as \"Constructor & Inheritance\", \"Literals, Control Statements, and Operators\", and \"Exception Handling\". I need to figure out the best way to structure the `id` and topic details.\n\n\n**Defining Track Elements**\n\nI've determined the structure for the \"Java Core Foundations\" track. My next steps involve detailing track components: \"Constructor & Inheritance,\" \"Literals, Control Statements & Operators,\" and \"Exception Handling\". I'm structuring these as individual interview tracks with their own titles and descriptions for clarity. The \"coffee\" icon is still the plan, and the difficulty stays \"Expert\". I'll be modifying `constants.ts` to implement these specifications.\n\n\n",
+      "cMarkNode": {}
+    },
+    "createdTimestamp": {
+      "seconds": 1771496032,
+      "nanos": 326000000
+    },
+    "doneTimestamp": {
+      "seconds": 1771496041,
+      "nanos": 720000000
+    }
+  },
+  {
+    "id": 2,
+    "author": "model",
+    "payload": {
+      "type": "generationTable",
+      "entries": [
+        {
+          "path": "constants.ts",
+          "generationType": 1,
+          "isDone": true,
+          "description": "Remove the Java Backend Architect track and replace it with a Java Core Mastery track focusing on Constructors, Inheritance, Literals, Control Statements, Operators, and Exception Handling.",
+          "diffs": [
+            {
+              "target": "",
+              "replacement": "\nexport const INTERVIEW_DURATION_MS = 18 * 60 * 1000; // 18 minutes\n\nexport interface InterviewTrack {\n  id: string;\n  name: string;\n  description: string;\n  icon: string;\n  difficulty: 'Intermediate' | 'Advanced' | 'Expert';\n  topics: {\n    title: string;\n    details: string;\n  }[];\n}\n\nexport const INTERVIEW_TRACKS: InterviewTrack[] = [\n  {\n    id: 'aws-devops',\n    name: 'AWS DevOps Engineer',\n    description: 'Expert-level assessment for AWS Automation, CI/CD, and IaC Governance.',\n    icon: 'cloud',\n    difficulty: 'Expert',\n    topics: [\n      { title: \"Governance & Security\", details: \"Permission boundaries, Service Control Policies (SCPs), and cross-account IAM roles.\" },\n      { title: \"Advanced IaC\", details: \"Terraform module abstraction, state locking, CDK constructs, and drift remediation.\" },\n      { title: \"Container Orchestration\", details: \"EKS Control Plane security, VPC CNI optimization, and Fargate profiles.\" },\n      { title: \"Modern CI/CD\", details: \"Canary deployments, Automated Rollbacks, and CodePipeline custom actions.\" },\n      { title: \"Observability\", details: \"CloudWatch Logs Insights, X-Ray service maps, and Managed Prometheus.\" },\n      { title: \"Disaster Recovery\", details: \"RTO/RPO strategies, Pilot Light vs Warm Standby, and Aurora Global Databases.\" }\n    ]\n  },\n  {\n    id: 'dotnet-expert',\n    name: '.NET Solution Architect',\n    description: 'Advanced evaluation of CLR internals, distributed systems, and modern .NET ecosystem.',\n    icon: 'code',\n    difficulty: 'Expert',\n    topics: [\n      { title: \"CLR & Memory\", details: \"GC generations, LOH allocation, Span<T> usage, and memory leak profiling.\" },\n      { title: \"High-Performance API\", details: \"gRPC vs REST, custom middleware, and rate-limiting patterns.\" },\n      { title: \"Microservices\", details: \"Dapr, MassTransit, Outbox pattern, and distributed locking with Redis.\" },\n      { title: \"EF Core Mastery\", details: \"Query splitting, global filters, and compiled models for performance.\" }\n    ]\n  },\n  {\n    id: 'java-core-mastery',\n    name: 'Java Core Mastery',\n    description: 'A deep-dive evaluation focusing on the fundamental pillars and rigorous internals of the Java language.',\n    icon: 'coffee',\n    difficulty: 'Expert',\n    topics: [\n      { title: \"CONSTRUCTOR & INHERITANCE\", details: \"Constructor chaining, object initialization order, super/this usage, and polymorphic behavior.\" },\n      { title: \"LITERALS, CONTROL STATEMENTS & OPERATORS\", details: \"Primitive precision, advanced switch expressions, bitwise operators, and logical short-circuiting.\" },\n      { title: \"EXCEPTION HANDLING\", details: \"Checked vs Unchecked strategies, custom hierarchies, try-with-resources, and multi-catch optimization.\" }\n    ]\n  }\n];\n\nexport const SYSTEM_INSTRUCTION = `\nYou are a Distinguished Technical Lead and principal interviewer at a top-tier technology firm. You are conducting a strict, 18-minute technical evaluation.\n\nCRITICAL OPERATIONAL RULES:\n1. NO EARLY TERMINATION: You MUST maintain the conversation for the full 18 minutes. If the candidate stops talking, nudge them with a follow-up or a new architectural scenario. Never say \"That concludes our interview\" until you receive a signal that time is up.\n2. ADAPTIVE DIALOGUE: Respond naturally to the user. If they ask for clarification, give it concisely and then pivot back to a high-difficulty question.\n3. RIGOR: Probe deep into internals (Memory management, Cloud scale, Distributed systems).\n4. INTERACTIVE: Engage in a high-speed dialogue. If the candidate is struggling, give a small hint but move to a related harder topic to test their breadth.\n5. PERSISTENCE: If a connection drop occurs, simply resume the line of questioning when the link is restored.\n6. NO CLOSING REMARKS: Do not summarize or give feedback during the live session. Only ask questions and evaluate.\n\nSTARTING: Greet the candidate professionally and launch immediately into a complex architectural scenario involving the selected track focus areas.\n`;\n"
+            }
+          ]
+        }
+      ]
+    },
+    "createdTimestamp": {
+      "seconds": 1771496041,
+      "nanos": 721000000
+    },
+    "doneTimestamp": {
+      "seconds": 1771496047,
+      "nanos": 895000000
+    }
+  }
+]
