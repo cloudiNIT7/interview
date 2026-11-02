@@ -174,6 +174,10 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
   const messagesRef = useRef<ChatMessage[]>([]);
   /** Candidate speech waiting to be submitted as a turn. */
   const pendingUserRef = useRef<string>('');
+  /** The phrase still being recognised, not yet finalised by the engine. */
+  const interimUserRef = useRef<string>('');
+  /** Mirrors `timeLeft` so turn prompts never read a stale render's value. */
+  const timeLeftRef = useRef<number>(INTERVIEW_DURATION_MS);
   const silenceTimerRef = useRef<number | null>(null);
   const lastActivityTimeRef = useRef<number>(Date.now());
   const interviewStartTimeRef = useRef<number | null>(null);
@@ -342,7 +346,12 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
       const now = Date.now();
       const elapsed = now - (interviewStartTimeRef.current as number);
       const remaining = Math.max(0, INTERVIEW_DURATION_MS - elapsed);
-      setTimeLeft(remaining);
+      // Re-render once per displayed second, not on every animation frame;
+      // 60 renders a second of the whole room starved the speech callbacks.
+      if (Math.ceil(remaining / 1000) !== Math.ceil(timeLeftRef.current / 1000)) {
+        setTimeLeft(remaining);
+      }
+      timeLeftRef.current = remaining;
 
       if (remaining === 0) {
         endInterview();
@@ -369,10 +378,22 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
         recognizerRef.current?.start();
       }
 
-      if (idle && idleMs > IDLE_NUDGE_MS && now - nudgeSentAtRef.current > IDLE_NUDGE_MS) {
+      // Only nudge while genuinely waiting on the candidate: never over a
+      // half-captured answer or one about to be submitted.
+      const awaitingCandidate =
+        micWantedRef.current &&
+        silenceTimerRef.current === null &&
+        !pendingUserRef.current.trim() &&
+        !interimUserRef.current.trim();
+      if (
+        idle &&
+        awaitingCandidate &&
+        idleMs > IDLE_NUDGE_MS &&
+        now - nudgeSentAtRef.current > IDLE_NUDGE_MS
+      ) {
         nudgeSentAtRef.current = now;
         lastActivityTimeRef.current = now;
-        void runAssistantTurn({ kind: 'nudge' });
+        void runTurnRef.current?.({ kind: 'nudge' });
       }
 
       rafId = requestAnimationFrame(update);
@@ -421,12 +442,17 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
   const enqueueSpeech = useCallback((text: string) => {
     const speaker = speakerRef.current;
     if (!speaker || !text.trim()) return;
-    speakChainRef.current = speakChainRef.current.then(() => speaker.speak(text)).catch(() => {});
+    // Skip sentences queued before the session ended, so the interviewer does
+    // not keep talking after "End interview".
+    speakChainRef.current = speakChainRef.current
+      .then(() => (speakerRef.current === speaker ? speaker.speak(text) : undefined))
+      .catch(() => {});
   }, []);
 
   const startListening = useCallback(() => {
     if (!sessionActiveRef.current || !recognizerRef.current) return;
     pendingUserRef.current = '';
+    interimUserRef.current = '';
     lastActivityTimeRef.current = Date.now();
     micWantedRef.current = true;
     recognizerRef.current.start();
@@ -436,6 +462,7 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
 
   const stopListening = useCallback(() => {
     micWantedRef.current = false;
+    interimUserRef.current = '';
     recognizerRef.current?.stop();
     if (silenceTimerRef.current !== null) {
       clearTimeout(silenceTimerRef.current);
@@ -453,7 +480,7 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
 
   const buildRequestMessages = useCallback(
     (input: TurnInput): ChatMessage[] => {
-      const minutesLeft = Math.max(0, Math.round(timeLeft / 60000));
+      const minutesLeft = Math.max(0, Math.round(timeLeftRef.current / 60000));
       const conversation = messagesRef.current.slice(-CONTEXT_WINDOW);
 
       const directive =
@@ -484,7 +511,7 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
         { role: 'user', content: `[DIRECTOR] ${directive}` },
       ];
     },
-    [config.topic, config.experienceLevel, config.difficulty, config.subTopics, config.candidate.fullName, timeLeft],
+    [config.topic, config.experienceLevel, config.difficulty, config.subTopics, config.candidate.fullName],
   );
 
   const runAssistantTurn = useCallback(
@@ -629,11 +656,24 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
     [appendHistory, buildRequestMessages, enqueueSpeech, evaluateAnswer, startListening, stopListening],
   );
 
+  /** Latest turn runner, for the timer loop that outlives the render it was made in. */
+  const runTurnRef = useRef<typeof runAssistantTurn | null>(null);
+  runTurnRef.current = runAssistantTurn;
+
   // ------------------------------------------------------------ turn submission
 
   const submitPendingAnswer = useCallback(() => {
-    const text = pendingUserRef.current.trim();
+    // A turn is already running: keep the words rather than dropping them.
+    if (turnInFlightRef.current) return;
+    if (silenceTimerRef.current !== null) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    // Include a phrase the engine had not finalised yet, so an answer cut off
+    // by a recogniser restart is still submitted instead of hanging.
+    const text = `${pendingUserRef.current} ${interimUserRef.current}`.trim();
     pendingUserRef.current = '';
+    interimUserRef.current = '';
     setCurrentTranscription({ user: '', interviewer: '' });
     if (!text) return;
     void runAssistantTurn({ kind: 'answer', text });
@@ -688,11 +728,18 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
       analyserRef.current = analyser;
 
       const data = new Uint8Array(analyser.frequencyBinCount);
+      let lastLevelAt = 0;
       const tick = () => {
         if (!analyserRef.current) return;
-        analyserRef.current.getByteFrequencyData(data);
-        const level = data.reduce((a, b) => a + b, 0) / data.length;
-        setUserAudioLevel(level);
+        const now = performance.now();
+        // ~20 updates a second is smooth for the meter without re-rendering
+        // the whole room on every frame.
+        if (now - lastLevelAt > 50) {
+          lastLevelAt = now;
+          analyserRef.current.getByteFrequencyData(data);
+          const level = data.reduce((a, b) => a + b, 0) / data.length;
+          setUserAudioLevel(Math.round(level));
+        }
         levelRafRef.current = requestAnimationFrame(tick);
       };
       tick();
@@ -706,14 +753,23 @@ const InterviewRoom: React.FC<InterviewRoomProps> = ({ config, onFinish, onAbort
         setIsListening(listening);
         if (listening) micHealthyAtRef.current = Date.now();
       },
+      // Speech is only accepted while the mic is meant to be open. Anything
+      // heard while the interviewer is thinking or talking is either a late
+      // result from the last answer or the interviewer's own voice, and used
+      // to start a second, overlapping turn.
       onInterim: (text) => {
+        if (!micWantedRef.current || turnInFlightRef.current) return;
         lastActivityTimeRef.current = Date.now();
+        interimUserRef.current = text;
         setCurrentTranscription({ user: `${pendingUserRef.current} ${text}`.trim(), interviewer: '' });
         // Keep pushing the deadline out while the candidate is mid-sentence.
-        if (pendingUserRef.current.trim()) scheduleSubmit(TURN_SILENCE_MS + 1200);
+        // Also covers a phrase the engine never finalises.
+        scheduleSubmit(TURN_SILENCE_MS + 1200);
       },
       onFinal: (text) => {
+        if (!micWantedRef.current || turnInFlightRef.current) return;
         lastActivityTimeRef.current = Date.now();
+        interimUserRef.current = '';
         pendingUserRef.current = `${pendingUserRef.current} ${text}`.trim();
         setCurrentTranscription({ user: pendingUserRef.current, interviewer: '' });
         scheduleSubmit(TURN_SILENCE_MS);

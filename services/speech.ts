@@ -55,6 +55,13 @@ export interface Recognizer {
 
 /** How often to check that a wanted recognition session is actually running. */
 const WATCHDOG_INTERVAL_MS = 1500;
+/**
+ * A session that has been "running" this long without any event is treated as
+ * hung. Chrome's speech service can stall after a network blip: `onstart` has
+ * fired, but no results, errors or `onend` ever arrive, so the mic looks open
+ * while nothing is being heard.
+ */
+const HUNG_SESSION_MS = 20000;
 
 /**
  * Continuous recognizer that transparently restarts itself.
@@ -97,6 +104,14 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
   let watchdogTimer: number | null = null;
   let destroyed = false;
   let consecutiveFailures = 0;
+  /** Last time the engine reported anything, for hung-session detection. */
+  let lastEventAt = 0;
+  /** Result indices already delivered as final in this engine session. */
+  let emittedFinals = new Set<number>();
+  /** Last final delivered in this engine session, for duplicate suppression. */
+  let lastFinal = '';
+  /** In-progress phrase that the engine has not finalised yet. */
+  let pendingInterim = '';
 
   const notify = () => handlers.onStateChange?.(running);
 
@@ -134,11 +149,41 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
     }, delay);
   };
 
+  const deliverFinal = (raw: string) => {
+    let text = raw.trim();
+    if (!text || text === lastFinal) return;
+    // Android Chrome repeats the whole utterance so far in each new final
+    // ("I worked", "I worked on React"); keep only the new words.
+    if (lastFinal && text.toLowerCase().startsWith(lastFinal.toLowerCase())) {
+      text = text.slice(lastFinal.length).trim();
+      lastFinal = raw.trim();
+      if (!text) return;
+    } else {
+      lastFinal = text;
+    }
+    handlers.onFinal?.(text);
+  };
+
+  /** A phrase the engine never finalised is still the candidate's words. */
+  const flushInterim = () => {
+    const text = pendingInterim;
+    pendingInterim = '';
+    if (text && desired && !destroyed) deliverFinal(text);
+  };
+
   // Self-healing: if listening is wanted but nothing is running, restart it.
   watchdogTimer = window.setInterval(() => {
     if (destroyed || !desired) return;
     if (!running && !starting && restartTimer === null) {
       tryStart();
+    } else if (running && Date.now() - lastEventAt > HUNG_SESSION_MS) {
+      // Hung session: abort so `onend` fires and the normal restart runs.
+      lastEventAt = Date.now();
+      try {
+        recognition.abort();
+      } catch {
+        /* already stopped */
+      }
     }
   }, WATCHDOG_INTERVAL_MS);
 
@@ -146,10 +191,19 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
     starting = false;
     running = true;
     consecutiveFailures = 0;
+    lastEventAt = Date.now();
+    emittedFinals = new Set();
+    lastFinal = '';
+    pendingInterim = '';
     notify();
   };
 
   recognition.onresult = (event: any) => {
+    lastEventAt = Date.now();
+    // Results that arrive after listening was switched off belong to a turn
+    // that has already been submitted (or to the interviewer's own voice).
+    if (!desired) return;
+
     let interim = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
@@ -159,18 +213,27 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
       handlers.onActivity?.();
 
       if (result.isFinal) {
-        const text = transcript.trim();
-        if (text) handlers.onFinal?.(text);
+        if (emittedFinals.has(i)) continue;
+        emittedFinals.add(i);
+        deliverFinal(transcript);
       } else {
         interim += transcript;
       }
     }
-    if (interim.trim()) handlers.onInterim?.(interim.trim());
+    pendingInterim = interim.trim();
+    if (pendingInterim) handlers.onInterim?.(pendingInterim);
   };
 
-  recognition.onspeechstart = () => handlers.onActivity?.();
+  recognition.onspeechstart = () => {
+    lastEventAt = Date.now();
+    handlers.onActivity?.();
+  };
+  recognition.onaudiostart = () => {
+    lastEventAt = Date.now();
+  };
 
   recognition.onerror = (event: any) => {
+    lastEventAt = Date.now();
     const code = event?.error ?? 'unknown';
     // `no-speech` and `aborted` are routine during pauses and TTS turns.
     if (code === 'no-speech' || code === 'aborted') return;
@@ -187,6 +250,7 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
   };
 
   recognition.onend = () => {
+    flushInterim();
     starting = false;
     running = false;
     notify();
@@ -203,6 +267,7 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
     },
     stop() {
       desired = false;
+      pendingInterim = '';
       clearRestart();
       // Reflect the stop immediately rather than waiting for `onend`, which
       // never fires if the engine was not actually running.
@@ -211,8 +276,11 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
         running = false;
         notify();
       }
+      // abort() rather than stop(): stop() lets the engine deliver a last
+      // result after the turn has been handed to the interviewer, which then
+      // reappears as a duplicate answer.
       try {
-        recognition.stop();
+        recognition.abort();
       } catch {
         /* not running */
       }
@@ -235,6 +303,7 @@ export function createRecognizer(handlers: RecognizerHandlers, lang = 'en-US'): 
       recognition.onerror = null;
       recognition.onend = null;
       recognition.onspeechstart = null;
+      recognition.onaudiostart = null;
       try {
         recognition.abort();
       } catch {
@@ -363,7 +432,14 @@ export function createSpeaker(events: SpeakerEvents = {}): Speaker {
   const synth = window.speechSynthesis;
   let voice: SpeechSynthesisVoice | null = null;
   let active = false;
-  let cancelled = false;
+  /** Bumped by cancel(), so speech queued before it never plays. */
+  let generation = 0;
+  /**
+   * Chrome garbage-collects an utterance nothing references, and its `onend`
+   * is then never fired, which used to stall the interview for up to 20s per
+   * chunk. Holding the live utterances here keeps their events alive.
+   */
+  const live = new Set<SpeechSynthesisUtterance>();
 
   const loadVoice = () => {
     voice = pickVoice(synth.getVoices());
@@ -385,27 +461,59 @@ export function createSpeaker(events: SpeakerEvents = {}): Speaker {
       utterance.volume = 1;
 
       let settled = false;
+      let started = false;
+      let quietPolls = 0;
+      const startedAt = Date.now();
+      // ~70ms per character is well beyond real speech at this rate.
+      const hardLimit = 4000 + chunk.length * 70;
+
       const finish = () => {
         if (settled) return;
         settled = true;
+        window.clearInterval(poll);
+        live.delete(utterance);
         events.onChunkEnd?.();
         resolve();
       };
 
-      utterance.onstart = () => events.onChunkStart?.(chunk);
+      utterance.onstart = () => {
+        started = true;
+        events.onChunkStart?.(chunk);
+      };
       utterance.onboundary = (e: SpeechSynthesisEvent) => {
+        started = true;
         events.onBoundary?.(e.charIndex ?? 0, (e as any).charLength ?? 0, chunk);
       };
       utterance.onend = finish;
       utterance.onerror = finish;
 
-      // Safety net: if the engine silently drops the utterance, do not hang the
-      // interview loop. ~110ms per character is far slower than real speech.
-      const timeout = window.setTimeout(finish, 3000 + chunk.length * 110);
-      const clearOnSettle = () => window.clearTimeout(timeout);
-      utterance.addEventListener('end', clearOnSettle);
-      utterance.addEventListener('error', clearOnSettle);
+      // Safety net for an engine that drops or forgets the utterance. Rather
+      // than one long fixed timeout, watch the engine itself:
+      //  - Chrome pauses itself on long speech or a backgrounded tab; resume().
+      //  - Never started within a few seconds: skip this chunk.
+      //  - Started, and the engine has gone quiet: `onend` was lost, move on.
+      const poll = window.setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        if (synth.paused) synth.resume();
+        if (!started && synth.speaking) started = true;
 
+        if (!started) {
+          if (elapsed > 4000) {
+            synth.cancel();
+            finish();
+          }
+          return;
+        }
+        quietPolls = synth.speaking || synth.pending ? 0 : quietPolls + 1;
+        if (quietPolls >= 2 || elapsed > hardLimit) {
+          if (synth.speaking && !synth.pending) synth.cancel();
+          finish();
+        }
+      }, 250);
+
+      live.add(utterance);
+      // A paused engine queues silently forever; make sure it is running.
+      if (synth.paused) synth.resume();
       synth.speak(utterance);
     });
 
@@ -414,19 +522,19 @@ export function createSpeaker(events: SpeakerEvents = {}): Speaker {
       const chunks = chunkForSpeech(text);
       if (chunks.length === 0) return;
 
-      cancelled = false;
+      const gen = generation;
       active = true;
       try {
         for (const chunk of chunks) {
-          if (cancelled) break;
+          if (gen !== generation) break;
           await speakChunk(chunk);
         }
       } finally {
-        active = false;
+        if (gen === generation) active = false;
       }
     },
     cancel() {
-      cancelled = true;
+      generation += 1;
       active = false;
       try {
         synth.cancel();
